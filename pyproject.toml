@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-wrapped-local-pilot"
+version = "0.1.2"
+description = "Harness-agnostic, local, evidence-led conversation zines."
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+
+[project.scripts]
+agent-wrapped = "agent_wrapped.__main__:main"
+
+[tool.setuptools.package-data]
+agent_wrapped = ["static/*", "fixtures/*.json"]
+
+[tool.setuptools.packages.find]
+include = ["agent_wrapped*"]

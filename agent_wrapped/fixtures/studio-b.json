@@ -1,0 +1,14 @@
+{
+  "id": "T-invented-studio-b",
+  "fixtureProvenance": "agent-wrapped-invented-v1",
+  "messages": [
+    {"messageID":"M-b1","role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-03T03:00:00Z","content":[{"type":"text","text":"One more thing: can it print nicely?"}]},
+    {"messageID":"M-b2","role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-03T04:00:00Z","content":[{"type":"text","text":"Please show me the diff."}]},
+    {"messageID":"M-b3","role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-03T17:10:00Z","content":[{"type":"text","text":"Can you keep the change local?"}]},
+    {"messageID":"M-b4","role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-03T23:30:00Z","content":[{"type":"text","text":"Please leave unrelated files as they are."}]},
+    {"messageID":"M-b5","role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-04T02:20:00Z","content":[{"type":"text","text":"One more thing: show the empty state with a longer label."}]},
+    {"messageID":"M-b6","role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-04T03:00:00Z","content":[{"type":"text","text":"Show me what changed, then we can call this a draft."}]},
+    {"messageID":"M-b-tool","role":"tool","content":[{"type":"text","text":"One more thing. Tool outputs do not count."}]},
+    {"messageID":"M-b-automation","role":"user","automated":true,"content":[{"type":"text","text":"One more thing: scheduled text is not a human utterance."}]}
+  ]
+}

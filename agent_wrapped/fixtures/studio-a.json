@@ -1,0 +1,14 @@
+{
+  "id": "T-invented-studio-a",
+  "fixtureProvenance": "agent-wrapped-invented-v1",
+  "messages": [
+    {"messageID":"M-a1","messageVersion":1,"role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-01T06:30:00Z","content":[{"type":"text","text":"One more thing: can the button say Save?"}]},
+    {"messageID":"M-a2","role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-01T07:30:00Z","content":[{"type":"text","text":"Show me what changed before we go on."}]},
+    {"messageID":"M-a3","role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-02T02:10:00Z","content":[{"type":"text","text":"One more thing: the subtitle wraps."}]},
+    {"messageID":"M-a4","role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-02T15:30:00Z","content":[{"type":"text","text":"Please leave the other files alone."}]},
+    {"messageID":"M-a5","role":"user","authorUserID":"fictional-reader","createdAt":"2026-11-02T20:20:00Z","content":[{"type":"text","text":"Can we see the empty state?"}]},
+    {"messageID":"M-a6","role":"user","authorUserID":"fictional-reader","content":[{"type":"text","text":"What happens when there are no results?"}]},
+    {"messageID":"M-a-assistant","role":"assistant","content":[{"type":"text","text":"One more thing. One more thing. Show me the diff. This is assistant prose and must not enter human findings."}]},
+    {"messageID":"M-a-relay","role":"user","sourceThreadID":"T-invented-sender","content":[{"type":"text","text":"One more thing: an automated thread relay, not the reader's language."}]}
+  ]
+}
