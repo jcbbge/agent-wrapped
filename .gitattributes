@@ -1,1 +1,3 @@
-agent_wrapped/static/FONT-LICENSES.txt text eol=lf
+assets/static/FONT-LICENSES.txt text eol=lf
+*.ts text eol=lf
+*.js text eol=lf

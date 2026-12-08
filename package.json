@@ -1,0 +1,20 @@
+{
+  "name": "agent-wrapped",
+  "version": "0.2.0",
+  "description": "Local, harness-agnostic, evidence-led conversation zines",
+  "type": "module",
+  "license": "MIT",
+  "repository": "github:jcbbge/agent-wrapped",
+  "engines": { "node": ">=22" },
+  "bin": { "agent-wrapped": "dist/src/cli.js" },
+  "files": ["dist/src", "assets", "LICENSE", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prestart": "npm run build",
+    "start": "node dist/src/cli.js",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test dist/tests/pilot.test.js",
+    "check": "tsc --noEmit && npm test && node --check assets/static/app.js && node --check assets/static/report.js"
+  },
+  "devDependencies": { "@types/node": "^22.0.0", "typescript": "~5.9.3" }
+}
