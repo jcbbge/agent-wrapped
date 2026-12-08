@@ -225,10 +225,15 @@ test('packed offline install: default known locations, extra exports and three-s
   const cli = path.join(root, 'node_modules', 'agent-wrapped', 'dist', 'src', 'cli.js');
   const badScope = spawnSync(process.execPath, [cli, '--demo', '--root', root], {cwd: root, encoding: 'utf8'}); assert.equal(badScope.status, 1); assert.match(badScope.stderr, /invented histories only/);
   const examples = fileURLToPath(new URL('../../assets/examples/', import.meta.url));
-  fs.cpSync(path.join(examples, 'claude'), path.join(root, '.claude'), {recursive: true});
-  fs.cpSync(path.join(examples, 'codex'), path.join(root, '.codex'), {recursive: true});
-  const exports = path.join(root, 'chosen exports'); fs.cpSync(fixtures, exports, {recursive: true});
-  assert.ok(fs.existsSync(exports), JSON.stringify({root, entries: fs.readdirSync(root), siblings: fs.readdirSync(tmp), source: fs.readdirSync(fixtures)}));
+  // Node 22's Windows recursive cp mangles this Unicode destination. Seed files
+  // directly; keep the actual Unicode install/discovery/read assertions intact.
+  for (const relative of ['claude/projects/invented-studio/session.jsonl', 'codex/sessions/2026/12/08/rollout-studio.jsonl', 'codex/archived_sessions/rollout-archive.jsonl']) {
+    const target = path.join(root, `.${relative}`);
+    fs.mkdirSync(path.dirname(target), {recursive: true});
+    fs.copyFileSync(path.join(examples, relative), target);
+  }
+  const exports = path.join(root, 'chosen exports'); fs.mkdirSync(exports);
+  for (const name of fs.readdirSync(fixtures)) fs.copyFileSync(path.join(fixtures, name), path.join(exports, name));
   const child = spawn(process.execPath, [cli, '--root', exports, '--port', '0'], {cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
     env: {...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: '', CODEX_HOME: ''}});
   try {
@@ -247,20 +252,6 @@ test('packed offline install: default known locations, extra exports and three-s
     const plan = await (await fetch(url + '/api/plan', {headers: {Cookie: cookie}})).json();
     assert.equal(plan.locations.length, 4);
     const found = await post('/api/discover', {approved: true, roots: plan.locations.map((r: {id: string}) => r.id)});
-    if (found.candidates.length !== 5) {
-      const probe = spawnSync(process.execPath, ['--input-type=module', '-e', `
-        import fs from 'node:fs'; import path from 'node:path';
-        console.log(JSON.stringify(JSON.parse(process.argv[1]).map(p => {
-          let current = path.parse(p).root;
-          return [current, ...p.slice(current.length).split(path.sep)].map(part => {
-            if (part !== current) current = path.join(current, part);
-            try { return {path: current, directory: fs.lstatSync(current, {bigint: true}).isDirectory()}; }
-            catch (error) { return {path: current, code: error.code, message: error.message}; }
-          });
-        })));`, JSON.stringify(plan.locations.map((r: {path: string}) => r.path))],
-      {env: {...process.env, HOME: root, USERPROFILE: root}, encoding: 'utf8'});
-      assert.fail(JSON.stringify({locations: plan.locations, coverage: found.coverage, audit: found.audit, probe: probe.stdout, stderr: probe.stderr}));
-    }
     assert.equal(found.candidates.length, 5, JSON.stringify({locations: plan.locations, coverage: found.coverage, audit: found.audit}));
     const result = await post('/api/analyze', {approved: true, localOperator: true, generation: found.generation, selected: found.candidates.map((c: {id: string}) => c.id)});
     assert.deepEqual([result.report.words, result.report.human_messages, result.report.threads], [125, 19, 5]);

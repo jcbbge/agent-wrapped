@@ -15,6 +15,10 @@
   function step(id) {
     ['scope', 'selection', 'result'].forEach(key => { $(key).hidden = key !== id; });
     $('error').textContent = '';
+    const heading = $(id).querySelector('h2');
+    heading.tabIndex = -1;
+    heading.focus({preventScroll: true});
+    $(id).scrollIntoView({block: 'start'});
   }
   function selected() { return [...document.querySelectorAll('[data-source]:checked')].map(input => input.value); }
   function enabled() {
