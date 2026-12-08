@@ -3,6 +3,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Collector } from './collector.js';
 import { asset, render, styles } from './render.js';
 import { object, type Options } from './types.js';
+import type { Location } from './locations.js';
 
 interface Session {collector: Collector; token: string; edition: string | null}
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -17,7 +18,7 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   if (!object(data)) throw Error('Expected operation object');
   return data;
 }
-export function makeServer(roots: string[], context = 'this-machine', allowedHosts: string[] = []) {
+export function makeServer(roots: readonly (string | Location)[], context = 'this-machine', allowedHosts: string[] = []) {
   const sessions = new Map<string, Session>();
   return createServer(async (req, res) => {
     const send = (status: number, value: unknown, kind = 'application/json', sid?: string) => {
@@ -52,7 +53,7 @@ export function makeServer(roots: string[], context = 'this-machine', allowedHos
       const data = await body(req), collector = session.collector;
       if (route === '/api/discover') {
         session.edition = null;
-        return send(200, collector.discover(data.approved), undefined, sid);
+        return send(200, collector.discover(data.approved, data.roots ?? []), undefined, sid);
       }
       if (route === '/api/revoke') {
         collector.revoke(); session.edition = null;
@@ -64,6 +65,7 @@ export function makeServer(roots: string[], context = 'this-machine', allowedHos
           if (k in data) { if (typeof data[k] !== 'string') throw Error('Invalid option'); options[k] = data[k]; }
         }
         if ('quotes' in data) { if (typeof data.quotes !== 'boolean') throw Error('Invalid quotes option'); options.quotes = data.quotes; }
+        if ('localOperator' in data) { if (typeof data.localOperator !== 'boolean') throw Error('Invalid attribution option'); options.localOperator = data.localOperator; }
         const report = collector.analyze(data.selected, data.generation, data.approved, options);
         session.edition = render(report);
         return send(200, {report, audit: collector.audit, edition_url: '/edition'}, undefined, sid);

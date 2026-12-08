@@ -10,7 +10,8 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { request } from 'node:http';
-import { Collector, MAX_BYTES, MAX_ENTRIES } from '../src/collector.js';
+import { Collector, MAX_BYTES, MAX_ENTRIES, MAX_DEPTH } from '../src/collector.js';
+import { knownLocations } from '../src/locations.js';
 import { makeServer } from '../src/server.js';
 import { render, FIXTURES } from '../src/render.js';
 import type { Options } from '../src/types.js';
@@ -178,7 +179,7 @@ test('redaction and HTML escaping are output properties; excerpts stay off by de
 });
 test('size, depth and total entry limits never expand missing roots or open oversized files', () => {
   const large = fs.openSync(path.join(root, 'too-big.json'), 'w'); fs.ftruncateSync(large, MAX_BYTES + 1); fs.closeSync(large);
-  const deep = path.join(root, 'one', 'two', 'three'); fs.mkdirSync(deep, {recursive: true}); fs.writeFileSync(path.join(deep, 'deep.json'), '{}');
+  const deep = path.join(root, ...Array.from({length: MAX_DEPTH}, (_, i) => `level-${i}`)); fs.mkdirSync(deep, {recursive: true}); fs.writeFileSync(path.join(deep, 'deep.json'), '{}');
   const found = new Collector([root, path.join(root, 'missing')]).discover(true);
   assert.equal(found.candidates.length, 0); assert.ok(found.audit.some(a => a.operation === 'limit')); assert.ok(found.audit.some(a => a.operation === 'skip-root'));
   for (let i = 0; i < MAX_ENTRIES + 5; i++) fs.writeFileSync(path.join(root, `file-${i}.json`), '{}');
@@ -202,7 +203,9 @@ test('HTTP consent, Host/Origin/CSRF, per-browser sessions, revocation and compl
     assert.equal(hostile, 403);
     assert.equal((await post('/api/discover', {approved: true}, {'X-Wrapped-Token': 'wrong'})).status, 403);
     assert.equal((await post('/api/discover', {approved: false})).status, 400);
-    const found = await (await post('/api/discover', {approved: true})).json() as ReturnType<Collector['discover']>;
+    assert.equal((await post('/api/discover', {approved: true})).status, 400);
+    assert.equal((await post('/api/discover', {approved: true, roots: ['../../unapproved']})).status, 400);
+    const found = await (await post('/api/discover', {approved: true, roots: ['root-1']})).json() as ReturnType<Collector['discover']>;
     const data = {approved: true, generation: found.generation, selected: found.candidates.map(c => c.id)};
     const analyzed = await post('/api/analyze', data); assert.equal(analyzed.status, 200);
     assert.equal((await analyzed.json()).report.human_messages, 12);
@@ -212,7 +215,7 @@ test('HTTP consent, Host/Origin/CSRF, per-browser sessions, revocation and compl
     assert.equal((await fetch(url + '/edition', {headers: {Cookie: cookie}})).status, 404);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
-test('packed install launches from a Unicode/space path with Node only and serves bundled fonts/fixtures', {timeout: 60000}, async () => {
+test('packed offline install: default known locations, extra exports and three-source zine from a Unicode/space path', {timeout: 60000}, async () => {
   const project = fileURLToPath(new URL('../../', import.meta.url));
   const npm = process.env.npm_execpath; assert.ok(npm, 'Run tests through npm test');
   const pack = spawnSync(process.execPath, [npm, 'pack', '--ignore-scripts', '--json', '--pack-destination', tmp], {cwd: project, encoding: 'utf8'});
@@ -220,8 +223,13 @@ test('packed install launches from a Unicode/space path with Node only and serve
   const install = spawnSync(process.execPath, [npm, 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', path.join(tmp, packed.filename)], {cwd: root, encoding: 'utf8'});
   assert.equal(install.status, 0, install.stderr);
   const cli = path.join(root, 'node_modules', 'agent-wrapped', 'dist', 'src', 'cli.js');
-  const noScope = spawnSync(process.execPath, [cli], {cwd: root, encoding: 'utf8'}); assert.equal(noScope.status, 1); assert.match(noScope.stderr, /No default scan/);
-  const child = spawn(process.execPath, [cli, '--demo', '--port', '0'], {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
+  const badScope = spawnSync(process.execPath, [cli, '--demo', '--root', root], {cwd: root, encoding: 'utf8'}); assert.equal(badScope.status, 1); assert.match(badScope.stderr, /invented histories only/);
+  const examples = fileURLToPath(new URL('../../assets/examples/', import.meta.url));
+  fs.cpSync(path.join(examples, 'claude'), path.join(root, '.claude'), {recursive: true});
+  fs.cpSync(path.join(examples, 'codex'), path.join(root, '.codex'), {recursive: true});
+  const exports = path.join(root, 'chosen exports'); fs.cpSync(fixtures, exports, {recursive: true});
+  const child = spawn(process.execPath, [cli, '--root', exports, '--port', '0'], {cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
+    env: {...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: '', CODEX_HOME: ''}});
   try {
     const url = await new Promise<string>((resolve, reject) => {
       let output = '';
@@ -235,9 +243,115 @@ test('packed install launches from a Unicode/space path with Node only and serve
     const post = async (route: string, data: unknown) => {
       const res = await fetch(url + route, {method: 'POST', headers: {Cookie: cookie, 'X-Wrapped-Token': token}, body: JSON.stringify(data)}); assert.equal(res.status, 200); return res.json();
     };
-    const found = await post('/api/discover', {approved: true});
-    const result = await post('/api/analyze', {approved: true, generation: found.generation, selected: found.candidates.map((c: {id: string}) => c.id)});
-    assert.equal(result.report.words, 88); assert.equal(result.report.human_messages, 12);
+    const plan = await (await fetch(url + '/api/plan', {headers: {Cookie: cookie}})).json();
+    assert.equal(plan.locations.length, 4);
+    const found = await post('/api/discover', {approved: true, roots: plan.locations.map((r: {id: string}) => r.id)});
+    assert.equal(found.candidates.length, 5);
+    const result = await post('/api/analyze', {approved: true, localOperator: true, generation: found.generation, selected: found.candidates.map((c: {id: string}) => c.id)});
+    assert.deepEqual([result.report.words, result.report.human_messages, result.report.threads], [125, 19, 5]);
+    assert.deepEqual(result.report.findings.map((f: {count: number}) => f.count), [7, 5, 5, 5]);
+    assert.deepEqual(new Set(result.report.formats), new Set(['Amp JSON', 'Claude Code JSONL', 'Codex rollout JSONL']));
     const edition = await fetch(url + '/edition', {headers: {Cookie: cookie}}); assert.match(await edition.text(), /Invented fixture edition/);
   } finally { const exited = once(child, 'exit'); child.kill(); await exited; }
+});
+
+function jsonl(name: string, rows: unknown[]) {
+  const file = path.join(root, name); fs.mkdirSync(path.dirname(file), {recursive: true});
+  fs.writeFileSync(file, `${rows.map(r => JSON.stringify(r)).join('\r\n')}\r\n\r\n`); return file;
+}
+const claude = (uuid: string, content: unknown = 'One more thing', extra: Record<string, unknown> = {}) => ({
+  type: 'user', uuid, sessionId: 'claude-a', userType: 'external', timestamp: '2026-11-01T06:30:00Z',
+  message: {role: 'user', content}, ...extra
+});
+const codexMeta = (id: string, extra: Record<string, unknown> = {}) => ({type: 'session_meta', payload: {id, source: 'cli', ...extra}});
+const codexInput = (message = 'One more thing', timestamp = '2026-11-01T07:30:00Z', extra: Record<string, unknown> = {}) => ({
+  type: 'event_msg', timestamp, payload: {type: 'user_message', message, ...extra}
+});
+test('known locations are proposals only, with portable defaults, configured installs and Windows case deduplication', () => {
+  const probe = mock.method(fs, 'lstatSync', () => { throw Error('No filesystem probing before approval'); }); syncBuiltinESMExports();
+  const posix = knownLocations('/Users/Example Space é', {CLAUDE_CONFIG_DIR: '~/other claude', CODEX_HOME: '/opt/other codex'}, 'darwin');
+  assert.deepEqual(posix.map(r => r.path), ['/Users/Example Space é/.claude/projects', '/Users/Example Space é/other claude/projects',
+    '/Users/Example Space é/.codex/sessions', '/Users/Example Space é/.codex/archived_sessions', '/opt/other codex/sessions', '/opt/other codex/archived_sessions']);
+  const win = knownLocations('C:\\Users\\Example Space é', {CLAUDE_CONFIG_DIR: 'c:\\users\\EXAMPLE SPACE é\\.claude', CODEX_HOME: 'D:\\Other Codex'}, 'win32');
+  assert.deepEqual(win.map(r => r.path), ['C:\\Users\\Example Space é\\.claude\\projects', 'C:\\Users\\Example Space é\\.codex\\sessions',
+    'C:\\Users\\Example Space é\\.codex\\archived_sessions', 'D:\\Other Codex\\sessions', 'D:\\Other Codex\\archived_sessions']);
+  const c = new Collector(posix); assert.equal(c.plan().locations.length, 6); assert.equal(probe.mock.callCount(), 0);
+});
+test('only checked locations are inspected; known project/date layouts, overlaps and missing/limited coverage survive into the zine', () => {
+  const home = path.join(root, 'home'), known = knownLocations(home, {});
+  const a = path.join(known[0].path, 'project-a'), b = path.join(known[0].path, 'project-b');
+  fs.mkdirSync(a, {recursive: true}); fs.mkdirSync(b);
+  fs.writeFileSync(path.join(a, 'a.jsonl'), JSON.stringify(claude('a')));
+  fs.writeFileSync(path.join(b, 'b.jsonl'), JSON.stringify(claude('b', 'Other project', {sessionId: 'claude-b'})));
+  fs.mkdirSync(path.join(a, 'subagents'), {recursive: true}); fs.writeFileSync(path.join(a, 'subagents', 'not-offered.jsonl'), '{}');
+  const date = path.join(known[1].path, '2026', '12', '08'); fs.mkdirSync(date, {recursive: true});
+  fs.writeFileSync(path.join(date, 'rollout.jsonl'), [codexMeta('codex-a'), codexInput()].map(r => JSON.stringify(r)).join('\n'));
+  fs.writeFileSync(path.join(date, 'rollout-old.jsonl.zst'), 'not opened');
+  fs.writeFileSync(path.join(date, 'auth.jsonl'), 'not opened');
+  const c = new Collector([...known, b]);
+  const stat = fs.lstatSync;
+  mock.method(fs, 'lstatSync', (...args: Parameters<typeof fs.lstatSync>) => {
+    assert.ok(!String(args[0]).startsWith(known[1].path), 'Unchecked Codex location must not be probed'); return stat(...args);
+  });
+  const open = mock.method(fs, 'openSync', () => { throw Error('Discovery is metadata only'); }); syncBuiltinESMExports();
+  assert.throws(() => c.discover(true, [])); assert.throws(() => c.discover(true, [date]));
+  const selected = c.discover(true, ['root-1']); assert.equal(selected.candidates.length, 2);
+  open.mock.restore(); mock.restoreAll(); syncBuiltinESMExports();
+  const found = c.discover(true); assert.equal(found.candidates.length, 3);
+  assert.deepEqual(found.coverage.map(r => r.status), ['limited', 'limited', 'missing', 'searched']);
+  assert.ok(found.audit.some(r => r.reason === 'compressed transcript unsupported'));
+  const r = c.analyze(found.candidates.map(f => f.id), found.generation, true, {localOperator: true});
+  assert.deepEqual([r.human_messages, r.parsed_files, r.threads], [3, 3, 3]);
+  const html = render(r); assert.match(html, /What discovery covered/); assert.match(html, /missing/); assert.ok(!html.includes(home));
+});
+test('Claude JSONL excludes tool, sidechain, meta and relayed material; shared UUIDs deduplicate without inferring authors', () => {
+  const flags = [{isMeta: true}, {isSidechain: true}, {isCompactSummary: true}, {isVisibleInTranscriptOnly: true},
+    {teamName: 'team'}, {agentId: 'subagent'}, {origin: {kind: 'peer'}}, {promptSource: 'automation'}, {isSynthetic: true},
+    {wakeupSource: 'scheduled'}, {isQueuedCommand: true}, {toolUseResult: {}}, {userType: 'internal'},
+    {message: {role: 'user', content: 'Command output: <local-command-stdout>NONHUMAN SENTINEL One more thing</local-command-stdout>'}}];
+  const rows = [claude('shared'), claude('second'), claude('image', [{type: 'image', source: {type: 'base64', data: 'invented'}}]),
+    claude('code', '```txt\nOne more thing\n```'), claude('quote', '> One more thing'),
+    claude('assistant', 'NONHUMAN SENTINEL One more thing', {type: 'assistant', message: {role: 'assistant', content: 'One more thing'}}),
+    claude('tool', [{type: 'text', text: 'NONHUMAN SENTINEL One more thing'}, {type: 'tool_result', content: 'One more thing'}]),
+    ...flags.map((extra, i) => claude(`excluded-${i}`, 'NONHUMAN SENTINEL One more thing', extra)),
+    {type: 'file-history-snapshot', snapshot: {unknown: 'METADATA SENTINEL'}}];
+  const file = jsonl('a.jsonl', rows); fs.copyFileSync(file, path.join(root, 'a-copy.jsonl'));
+  jsonl('b.jsonl', [claude('shared', undefined, {sessionId: 'claude-b'}), claude('third', undefined, {sessionId: 'claude-b'})]);
+  assert.equal(collect().report.human_messages, 0);
+  const r = collect([root], {localOperator: true, quotes: true}).report;
+  assert.deepEqual([r.human_messages, r.eligible_messages, r.words, r.threads, r.duplicates], [6, 3, 9, 2, rows.length]);
+  assert.deepEqual([r.findings[0].count, r.findings[0].threads], [3, 2]);
+  assert.doesNotMatch(render(r), /NONHUMAN SENTINEL|METADATA SENTINEL/);
+  assert.match(r.author_status, /explicit assumption/); assert.equal(r.unknown_blocks, 4);
+});
+test('Codex canonical events avoid mirrors; duplicate copies/append snapshots preserve real repeats and missing identities stay withheld', () => {
+  const one = codexInput(undefined, undefined, {client_id: 'input-1'});
+  const repeat = codexInput('One more thing', '2026-11-01T07:31:00Z');
+  const rows = [codexMeta('codex-a', {creator_user_id: 'person-a', history_base: {thread_id: 'unselected-prefix', end_ordinal_exclusive: 12}}), one,
+    {type: 'response_item', payload: {type: 'message', role: 'user', content: [{type: 'input_text', text: 'MIRROR SENTINEL One more thing'}]}},
+    {type: 'response_item', payload: {type: 'function_call_output', output: 'TOOL SENTINEL'}},
+    {type: 'event_msg', payload: {type: 'agent_message', message: 'ASSISTANT SENTINEL'}},
+    repeat, repeat, codexInput('', '2026-11-01T07:32:00Z', {images: ['https://never-fetch.example/image.png']})];
+  jsonl('a.jsonl', rows); jsonl('b.jsonl', [...rows, codexInput('One more thing', '2026-11-01T07:33:00Z')]);
+  assert.equal(collect([root], {author: 'person-a'}).report.human_messages, 0);
+  const r = collect([root], {localOperator: true, quotes: true}).report;
+  assert.deepEqual([r.human_messages, r.eligible_messages, r.words, r.duplicates, r.threads], [5, 4, 12, 4, 1]);
+  assert.deepEqual(r.findings, []); assert.ok(r.limitations.some(s => s.includes('inherited prefix history')));
+  assert.doesNotMatch(render(r), /MIRROR SENTINEL|TOOL SENTINEL|ASSISTANT SENTINEL|never-fetch\.example/);
+});
+test('Codex automation sources and malformed/partial JSONL fail closed; mixed-source namespaces and attribution do not collide', () => {
+  for (const [i, source] of ['exec', 'mcp', {subagent: {parent_thread_id: 'parent'}}, {custom: 'unknown'}, 'unknown'].entries()) {
+    jsonl(`automated-${i}.jsonl`, [codexMeta(`auto-${i}`, {source}), codexInput('One more thing AUTOMATED SENTINEL')]);
+  }
+  jsonl('claude.jsonl', [claude('same')]); write('amp.json', [message('same')]);
+  jsonl('codex.jsonl', [codexMeta('same'), codexInput(undefined, undefined, {client_id: 'same'})]);
+  jsonl('bad-role.jsonl', [claude('bad', undefined, {message: {role: 'assistant', content: 'unknown'}})]);
+  jsonl('bad-id.jsonl', [{...claude('bad'), uuid: null}]);
+  jsonl('mixed-sessions.jsonl', [codexMeta('first'), codexInput(), codexMeta('second'), codexInput()]);
+  jsonl('late-identity.jsonl', [codexInput(), codexMeta('late')]);
+  fs.writeFileSync(path.join(root, 'partial.jsonl'), `${JSON.stringify(codexMeta('partial'))}\n${JSON.stringify(codexInput())}\n{"type":`);
+  const r = collect([root], {localOperator: true, quotes: true}).report;
+  assert.deepEqual([r.parsed_files, r.skips.length, r.human_messages, r.eligible_messages, r.duplicates], [8, 5, 3, 3, 0]);
+  assert.equal(r.findings[0].count, 3); assert.doesNotMatch(render(r), /AUTOMATED SENTINEL/);
+  assert.equal(collect().report.human_messages, 1);
 });
