@@ -246,6 +246,20 @@ test('packed offline install: default known locations, extra exports and three-s
     const plan = await (await fetch(url + '/api/plan', {headers: {Cookie: cookie}})).json();
     assert.equal(plan.locations.length, 4);
     const found = await post('/api/discover', {approved: true, roots: plan.locations.map((r: {id: string}) => r.id)});
+    if (found.candidates.length !== 5) {
+      const probe = spawnSync(process.execPath, ['--input-type=module', '-e', `
+        import fs from 'node:fs'; import path from 'node:path';
+        console.log(JSON.stringify(JSON.parse(process.argv[1]).map(p => {
+          let current = path.parse(p).root;
+          return [current, ...p.slice(current.length).split(path.sep)].map(part => {
+            if (part !== current) current = path.join(current, part);
+            try { return {path: current, directory: fs.lstatSync(current, {bigint: true}).isDirectory()}; }
+            catch (error) { return {path: current, code: error.code, message: error.message}; }
+          });
+        })));`, JSON.stringify(plan.locations.map((r: {path: string}) => r.path))],
+      {env: {...process.env, HOME: root, USERPROFILE: root}, encoding: 'utf8'});
+      assert.fail(JSON.stringify({locations: plan.locations, coverage: found.coverage, audit: found.audit, probe: probe.stdout, stderr: probe.stderr}));
+    }
     assert.equal(found.candidates.length, 5, JSON.stringify({locations: plan.locations, coverage: found.coverage, audit: found.audit}));
     const result = await post('/api/analyze', {approved: true, localOperator: true, generation: found.generation, selected: found.candidates.map((c: {id: string}) => c.id)});
     assert.deepEqual([result.report.words, result.report.human_messages, result.report.threads], [125, 19, 5]);
