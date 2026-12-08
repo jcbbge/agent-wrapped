@@ -246,7 +246,7 @@ test('packed offline install: default known locations, extra exports and three-s
     const plan = await (await fetch(url + '/api/plan', {headers: {Cookie: cookie}})).json();
     assert.equal(plan.locations.length, 4);
     const found = await post('/api/discover', {approved: true, roots: plan.locations.map((r: {id: string}) => r.id)});
-    assert.equal(found.candidates.length, 5);
+    assert.equal(found.candidates.length, 5, JSON.stringify({locations: plan.locations, coverage: found.coverage, audit: found.audit}));
     const result = await post('/api/analyze', {approved: true, localOperator: true, generation: found.generation, selected: found.candidates.map((c: {id: string}) => c.id)});
     assert.deepEqual([result.report.words, result.report.human_messages, result.report.threads], [125, 19, 5]);
     assert.deepEqual(result.report.findings.map((f: {count: number}) => f.count), [7, 5, 5, 5]);
