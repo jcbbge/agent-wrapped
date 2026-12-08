@@ -10,7 +10,8 @@ export const ampJSON: SourceAdapter = {
     const idKey = native ? 'protocolMessageID' : 'messageID';
     const versionKey = native ? 'protocolMessageVersion' : 'messageVersion';
     const doc: Document = {messages: [], unknown_blocks: 0, thread: `amp:${data.id}`,
-      synthetic: data.fixtureProvenance === 'agent-wrapped-invented-v1'};
+      synthetic: data.fixtureProvenance === 'agent-wrapped-invented-v1', format: 'Amp JSON', omitted_records: 0,
+      limitations: ['Amp: native CLI exports checked against this pilot’s own session, plus invented API-shaped fixtures. Only recorded message authors establish accounts; no creator-ID fallback. Upstream export schema stability is not guaranteed.']};
     for (const [index, msg] of data.messages.entries()) {
       if (!object(msg) || typeof msg[idKey] !== 'string' || !msg[idKey]) throw Error('Stable message identity required');
       const role = msg.role;

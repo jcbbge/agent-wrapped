@@ -1,0 +1,3 @@
+{"type":"session_meta","timestamp":"2026-11-01T06:30:00Z","payload":{"id":"invented-codex-archive","source":"vscode","originator":"codex_vscode","cli_version":"invented","cwd":"/invented/archive"}}
+{"type":"agent_wrapped_fixture","fixtureProvenance":"agent-wrapped-invented-v1"}
+{"type":"event_msg","timestamp":"2026-11-01T06:30:00Z","payload":{"type":"user_message","message":"One more thing.","images":[],"local_images":[]}}

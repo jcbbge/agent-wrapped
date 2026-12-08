@@ -31,7 +31,7 @@ function validDate(value: string): boolean {
 }
 export function summarize(documents: Document[], skips: Report['skips'], selected_count: number, options: Options = {}): Report {
   let {author = ''} = options;
-  const {timezone = 'America/Chicago', quotes = false, start = '', end = ''} = options;
+  const {timezone = 'America/Chicago', quotes = false, start = '', end = '', localOperator = false} = options;
   const clock = new Intl.DateTimeFormat('en-CA', {timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23'});
   if ([start, end].some(v => v && !validDate(v)) || (start && end && start > end)) throw Error('Invalid local date range');
   const unique = new Map<string, Message>(), conflicts = new Set<string>();
@@ -42,7 +42,7 @@ export function summarize(documents: Document[], skips: Report['skips'], selecte
     else {
       duplicates++;
       if (m.version > old.version) { unique.set(m.id, m); conflicts.delete(m.id); }
-      else if (m.version === old.version && (['role', 'author', 'time', 'text', 'automated'] as const).some(k => m[k] !== old[k])) conflicts.add(m.id);
+      else if (m.version === old.version && (['role', 'author', 'time', 'text', 'automated', 'attribution'] as const).some(k => m[k] !== old[k])) conflicts.add(m.id);
     }
   }
   const authors = new Set([...unique.values()].filter(m => m.role === 'user' && m.author && !m.automated).map(m => m.author!));
@@ -50,7 +50,8 @@ export function summarize(documents: Document[], skips: Report['skips'], selecte
   const human: Message[] = [], eligible: [Message, string][] = [], dates: string[] = [], buckets = [0, 0, 0, 0, 0, 0];
   let missing_times = 0, excluded = 0, outside_period = 0;
   for (const m of unique.values()) {
-    if (conflicts.has(m.id) || m.role !== 'user' || !author || m.author !== author || m.automated) { excluded++; continue; }
+    const attributed = m.attribution === 'local-input' ? localOperator : !!author && m.author === author;
+    if (conflicts.has(m.id) || m.role !== 'user' || !attributed || m.automated) { excluded++; continue; }
     let local: {date: string; hour: number} | undefined;
     if (m.time && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/i.test(m.time) && validDate(m.time.slice(0, 10)) && Number.isFinite(Date.parse(m.time))) {
       const parts = Object.fromEntries(clock.formatToParts(new Date(m.time)).map(p => [p.type, p.value]));
@@ -78,15 +79,17 @@ export function summarize(documents: Document[], skips: Report['skips'], selecte
     human_messages: human.length, eligible_messages: eligible.length,
     words: eligible.reduce((n, [, text]) => n + (text.match(/[\p{L}\p{N}_]+/gu)?.length ?? 0), 0),
     duplicates, conflicts: conflicts.size, excluded, outside_period,
+    omitted_records: documents.reduce((n, d) => n + d.omitted_records, 0), formats: [...new Set(documents.map(d => d.format))], coverage: [],
     unknown_blocks: documents.reduce((n, d) => n + d.unknown_blocks, 0), timezone, buckets, missing_times,
     span: dates.length ? [dates[0], dates.at(-1)!] : null, requested_period: [start || 'unbounded', end || 'unbounded'], quotes,
-    author_status: author ? 'selected author' : 'multiple or no verified authors; specify recorded human ID to enable personal counts',
+    author_status: [author ? 'selected recorded account' : 'multiple or no verified account authors; account-attributed counts withheld',
+      localOperator ? 'local direct inputs included by your explicit assumption, not verified human identity' : 'unattributed local direct inputs withheld'].join('; '),
     findings, unavailable: ['Inference tokens', 'Actual cost', 'Favorite AI app', 'Installed harnesses / skills', 'Code shipped'],
     limitations: [
-      'The first adapter maps Amp CLI exports checked against this pilot’s own session, plus earlier API-shaped fixtures. Other harnesses and export formats need their own adapters; the collector and zine do not depend on Amp.',
+      ...new Set(documents.flatMap(d => d.limitations)),
       'Recorded authors identify accounts, not who composed pasted prose. No creator-ID fallback. Unmarked pasted or automated text can evade filters; review before sharing.',
       'Code, marked quotations, known relays/context and non-text blocks excluded from phrase analysis. Four disclosed literal phrase families only; no semantic or swear ranking.',
-      'Namespaced stable message IDs deduplicate copies and shared ancestry; highest selected revision wins. Same-version conflicts excluded. Forks with new IDs remain unresolved.',
+      'Namespaced source coordinates deduplicate selected copies; available revisions use the highest selected version. Same-version conflicts are excluded. Shared ancestry only deduplicates when source identity survives; forks with new IDs remain unresolved.',
       'Timestamps describe retained messaging, not time worked, productivity or sleep. Earliest/latest do not prove continuous or annual coverage.',
       'Only selected supported sources in this execution context. Other apps, accounts, remote hosts, deleted and cloud-only histories unknown.',
       'No models, transcript uploads, telemetry or runtime network dependencies. Redaction is best effort, not a guarantee. Saved reports are private until you share them.',
