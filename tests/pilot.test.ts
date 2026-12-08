@@ -228,6 +228,7 @@ test('packed offline install: default known locations, extra exports and three-s
   fs.cpSync(path.join(examples, 'claude'), path.join(root, '.claude'), {recursive: true});
   fs.cpSync(path.join(examples, 'codex'), path.join(root, '.codex'), {recursive: true});
   const exports = path.join(root, 'chosen exports'); fs.cpSync(fixtures, exports, {recursive: true});
+  assert.ok(fs.existsSync(exports), JSON.stringify({root, entries: fs.readdirSync(root), siblings: fs.readdirSync(tmp), source: fs.readdirSync(fixtures)}));
   const child = spawn(process.execPath, [cli, '--root', exports, '--port', '0'], {cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
     env: {...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: '', CODEX_HOME: ''}});
   try {
