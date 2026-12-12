@@ -72,7 +72,7 @@ export function makeServer(roots: readonly (string | Location)[], context = 'thi
       }
       return send(404, {error: 'Unknown operation'}, undefined, sid);
     } catch {
-      if (!res.headersSent && !res.destroyed) send(400, {error: 'Operation not approved, invalid scope/options, or no selected files. Review the scope and rediscover if it changed.'});
+      if (!res.headersSent && !res.destroyed) send(400, {error: 'Operation not approved, invalid scope/options, or no selected sources. Review the scope and rediscover if it changed.'});
     }
   });
 }

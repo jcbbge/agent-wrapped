@@ -41,9 +41,10 @@
       }
       for (const source of found.candidates) {
         const label = document.createElement('label'); label.className = 'check';
-        const input = document.createElement('input'); input.type = 'checkbox'; input.dataset.source = ''; input.value = source.id;
+        const input = document.createElement('input'); input.type = 'checkbox'; input.dataset.source = ''; input.value = source.id; input.checked = true;
         const name = document.createElement('span'); name.className = 'source-name';
-        name.textContent = `${source.name} · root ${source.root} · ${source.bytes.toLocaleString()} bytes`;
+        const size = typeof source.bytes === 'number' ? ` · ${source.bytes.toLocaleString()} bytes` : '';
+        name.textContent = `${source.name} · root ${source.root}${size}`;
         label.append(input, name); $('sources').append(label);
       }
       if (!found.candidates.length) $('sources').textContent = 'No candidate files. No source, no story. Check the root and supported format.';
@@ -58,7 +59,7 @@
         author: $('author').value.trim(), timezone: $('timezone').value.trim(), start: $('start').value, end: $('end').value, quotes: $('quotes').checked,
         localOperator: $('local-operator').checked});
       const r = result.report;
-      $('summary').textContent = `${r.parsed_files} of ${r.selected_files} files parsed; ${r.threads} unique conversations; ${r.human_messages} attributed or explicitly approved direct inputs; ${r.findings.length} supported language features. ${r.skips.length} files skipped. Formats: ${r.formats.join(', ') || 'none recognized'}.`;
+      $('summary').textContent = `${r.parsed_files} of ${r.selected_files} selected sources parsed; ${r.threads} unique conversations; ${r.human_messages} attributed or explicitly approved direct inputs; ${r.findings.length} supported language features. ${r.skips.length} sources skipped. Formats: ${r.formats.join(', ') || 'none recognized'}.`;
       $('fixture-label').textContent = r.synthetic ? 'INVENTED FIXTURES ONLY. This is not a finding about Joshua or any actual person.' : 'Experimental source mapping. Review attribution and omissions; this is not an account-wide recap.';
       ledger(result.audit); step('result');
     } catch (error) { $('error').textContent = error.message; enabled(); }

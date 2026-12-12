@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
 import { syncBuiltinESMExports } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -235,7 +237,7 @@ test('packed offline install: default known locations, extra exports and three-s
   const exports = path.join(root, 'chosen exports'); fs.mkdirSync(exports);
   for (const name of fs.readdirSync(fixtures)) fs.copyFileSync(path.join(fixtures, name), path.join(exports, name));
   const child = spawn(process.execPath, [cli, '--root', exports, '--port', '0'], {cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
-    env: {...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: '', CODEX_HOME: ''}});
+    env: {...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: '', CODEX_HOME: '', XDG_DATA_HOME: path.join(root, '.local', 'share'), PI_CODING_AGENT_SESSION_DIR: ''}});
   try {
     const url = await new Promise<string>((resolve, reject) => {
       let output = '';
@@ -250,7 +252,7 @@ test('packed offline install: default known locations, extra exports and three-s
       const res = await fetch(url + route, {method: 'POST', headers: {Cookie: cookie, 'X-Wrapped-Token': token}, body: JSON.stringify(data)}); assert.equal(res.status, 200); return res.json();
     };
     const plan = await (await fetch(url + '/api/plan', {headers: {Cookie: cookie}})).json();
-    assert.equal(plan.locations.length, 4);
+    assert.equal(plan.locations.length, 8);
     const found = await post('/api/discover', {approved: true, roots: plan.locations.map((r: {id: string}) => r.id)});
     assert.equal(found.candidates.length, 5, JSON.stringify({locations: plan.locations, coverage: found.coverage, audit: found.audit}));
     const result = await post('/api/analyze', {approved: true, localOperator: true, generation: found.generation, selected: found.candidates.map((c: {id: string}) => c.id)});
@@ -277,11 +279,16 @@ test('known locations are proposals only, with portable defaults, configured ins
   const probe = mock.method(fs, 'lstatSync', () => { throw Error('No filesystem probing before approval'); }); syncBuiltinESMExports();
   const posix = knownLocations('/Users/Example Space é', {CLAUDE_CONFIG_DIR: '~/other claude', CODEX_HOME: '/opt/other codex'}, 'darwin');
   assert.deepEqual(posix.map(r => r.path), ['/Users/Example Space é/.claude/projects', '/Users/Example Space é/other claude/projects',
-    '/Users/Example Space é/.codex/sessions', '/Users/Example Space é/.codex/archived_sessions', '/opt/other codex/sessions', '/opt/other codex/archived_sessions']);
+    '/Users/Example Space é/.codex/sessions', '/Users/Example Space é/.codex/archived_sessions', '/opt/other codex/sessions', '/opt/other codex/archived_sessions',
+    '/Users/Example Space é/.factory/sessions', '/Users/Example Space é/.local/share/opencode', '/Users/Example Space é/.local/share/slate/trace', '/Users/Example Space é/.pi/agent/sessions']);
   const win = knownLocations('C:\\Users\\Example Space é', {CLAUDE_CONFIG_DIR: 'c:\\users\\EXAMPLE SPACE é\\.claude', CODEX_HOME: 'D:\\Other Codex'}, 'win32');
   assert.deepEqual(win.map(r => r.path), ['C:\\Users\\Example Space é\\.claude\\projects', 'C:\\Users\\Example Space é\\.codex\\sessions',
-    'C:\\Users\\Example Space é\\.codex\\archived_sessions', 'D:\\Other Codex\\sessions', 'D:\\Other Codex\\archived_sessions']);
-  const c = new Collector(posix); assert.equal(c.plan().locations.length, 6); assert.equal(probe.mock.callCount(), 0);
+    'C:\\Users\\Example Space é\\.codex\\archived_sessions', 'D:\\Other Codex\\sessions', 'D:\\Other Codex\\archived_sessions',
+    'C:\\Users\\Example Space é\\.factory\\sessions', 'C:\\Users\\Example Space é\\.local\\share\\opencode', 'C:\\Users\\Example Space é\\.local\\share\\slate\\trace', 'C:\\Users\\Example Space é\\.pi\\agent\\sessions']);
+  const configured = knownLocations('/Users/Example Space é', {XDG_DATA_HOME: '~/custom data', PI_CODING_AGENT_SESSION_DIR: '/custom/pi-sessions'}, 'darwin');
+  assert.equal(configured[4].path, '/Users/Example Space é/custom data/opencode'); assert.equal(configured[5].path, '/Users/Example Space é/custom data/slate/trace');
+  assert.equal(configured[6].path, '/custom/pi-sessions');
+  const c = new Collector(posix); assert.equal(c.plan().locations.length, 10); assert.equal(probe.mock.callCount(), 0);
 });
 test('only checked locations are inspected; known project/date layouts, overlaps and missing/limited coverage survive into the zine', () => {
   const home = path.join(root, 'home'), known = knownLocations(home, {});
@@ -304,7 +311,7 @@ test('only checked locations are inspected; known project/date layouts, overlaps
   const selected = c.discover(true, ['root-1']); assert.equal(selected.candidates.length, 2);
   open.mock.restore(); mock.restoreAll(); syncBuiltinESMExports();
   const found = c.discover(true); assert.equal(found.candidates.length, 3);
-  assert.deepEqual(found.coverage.map(r => r.status), ['limited', 'limited', 'missing', 'searched']);
+  assert.deepEqual(found.coverage.map(r => r.status), ['limited', 'limited', 'missing', 'missing', 'missing', 'missing', 'missing', 'searched']);
   assert.ok(found.audit.some(r => r.reason === 'compressed transcript unsupported'));
   const r = c.analyze(found.candidates.map(f => f.id), found.generation, true, {localOperator: true});
   assert.deepEqual([r.human_messages, r.parsed_files, r.threads], [3, 3, 3]);
@@ -360,4 +367,91 @@ test('Codex automation sources and malformed/partial JSONL fail closed; mixed-so
   assert.deepEqual([r.parsed_files, r.skips.length, r.human_messages, r.eligible_messages, r.duplicates], [8, 5, 3, 3, 0]);
   assert.equal(r.findings[0].count, 3); assert.doesNotMatch(render(r), /AUTOMATED SENTINEL/);
   assert.equal(collect().report.human_messages, 1);
+});
+
+test('Pi, Factory Droid and Slate local session adapters keep direct inputs opt-in', () => {
+  jsonl('pi.jsonl', [
+    {type: 'session', version: 3, id: 'pi-demo', timestamp: '2026-11-01T07:00:00Z', cwd: '/invented/project'},
+    {type: 'message', id: 'pi-user', parentId: null, timestamp: '2026-11-01T07:30:00Z', message: {role: 'user', timestamp: '2026-11-01T07:30:00Z', content: [{type: 'text', text: 'One more thing'}]}},
+    {type: 'message', id: 'pi-tool', parentId: 'pi-user', timestamp: '2026-11-01T07:31:00Z', message: {role: 'toolResult', content: [{type: 'text', text: 'TOOL SENTINEL'}]}},
+    {type: 'message', id: 'pi-assistant', parentId: 'pi-tool', timestamp: '2026-11-01T07:32:00Z', message: {role: 'assistant', content: [{type: 'text', text: 'ASSISTANT SENTINEL'}]}}
+  ]);
+  jsonl('droid.jsonl', [
+    {type: 'session_start', sessionId: 'droid-demo'},
+    {type: 'message', sessionId: 'droid-demo', uuid: 'droid-user', message: {role: 'user', timestamp: '2026-11-01T07:30:00Z', content: [{type: 'text', text: 'One more thing'}]}},
+    {type: 'message', sessionId: 'droid-demo', uuid: 'droid-assistant', message: {role: 'assistant', timestamp: '2026-11-01T07:31:00Z', content: 'ASSISTANT SENTINEL'}}
+  ]);
+  jsonl('slate.jsonl', [
+    {type: 'message.updated', properties: {info: {id: 'slate-user', sessionID: 'slate-demo', role: 'user', time: {created: Date.parse('2026-11-01T07:30:00Z')}}}},
+    {type: 'message.part.updated', properties: {part: {id: 'part-user', sessionID: 'slate-demo', messageID: 'slate-user', type: 'text', text: 'One more thing'}}},
+    {type: 'message.part.updated', properties: {part: {id: 'part-user', sessionID: 'slate-demo', messageID: 'slate-user', type: 'text', text: 'One more thing'}}},
+    {type: 'message.updated', properties: {info: {id: 'slate-assistant', sessionID: 'slate-demo', role: 'assistant', time: {created: Date.parse('2026-11-01T07:31:00Z')}}}},
+    {type: 'message.part.updated', properties: {part: {id: 'part-assistant', sessionID: 'slate-demo', messageID: 'slate-assistant', type: 'text', text: 'ASSISTANT SENTINEL'}}}
+  ]);
+  const withheld = collect().report;
+  assert.equal(withheld.human_messages, 0);
+  const report = collect([root], {localOperator: true}).report;
+  assert.deepEqual([report.parsed_files, report.human_messages, report.eligible_messages, report.threads], [3, 3, 3, 3]);
+  assert.deepEqual(new Set(report.formats), new Set(['Pi session JSONL', 'Factory Droid JSONL', 'Slate trace JSONL']));
+  assert.doesNotMatch(render(report), /TOOL SENTINEL|ASSISTANT SENTINEL|invented\/project/);
+});
+
+test('OpenCode metadata discovery lists opaque sessions, then reads only the selected SQLite conversation read-only', () => {
+  const database = path.join(root, 'opencode.db'), db = new DatabaseSync(database);
+  db.exec('CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, time_updated INTEGER); CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT); CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);');
+  db.prepare('INSERT INTO session (id,title,time_updated) VALUES (?,?,?)').run('session-a', 'PRIVATE TITLE SENTINEL', Date.parse('2026-11-01T07:00:00Z'));
+  db.prepare('INSERT INTO session (id,title,time_updated) VALUES (?,?,?)').run('session-b', 'OTHER PRIVATE TITLE', Date.parse('2026-10-01T07:00:00Z'));
+  db.prepare('INSERT INTO message (id,session_id,time_created,data) VALUES (?,?,?,?)').run('user-a', 'session-a', Date.parse('2026-11-01T07:30:00Z'), JSON.stringify({id: 'user-a', sessionID: 'session-a', role: 'user', time: {created: Date.parse('2026-11-01T07:30:00Z')}}));
+  db.prepare('INSERT INTO part (id,message_id,session_id,time_created,data) VALUES (?,?,?,?,?)').run('part-a', 'user-a', 'session-a', Date.parse('2026-11-01T07:30:00Z'), JSON.stringify({type: 'text', text: 'One more thing'}));
+  db.prepare('INSERT INTO message (id,session_id,time_created,data) VALUES (?,?,?,?)').run('private-b', 'session-b', Date.parse('2026-10-01T07:30:00Z'), 'UNSELECTED MALFORMED PRIVATE BODY');
+  db.close();
+  const beforeDbHash = createHash('sha256').update(fs.readFileSync(database)).digest('hex'), beforeDbFiles = fs.readdirSync(root).sort();
+  const c = new Collector([{path: root, label: 'OpenCode fixture', format: 'opencode', depth: 1}]);
+  const found = c.discover(true);
+  assert.equal(found.candidates.length, 2);
+  assert.ok(found.candidates.every(candidate => !/session-a|session-b|PRIVATE TITLE/.test(candidate.name)));
+  assert.ok(found.candidates.every(candidate => candidate.bytes === null));
+  assert.match(JSON.stringify(found.audit), /approved-root/);
+  assert.doesNotMatch(JSON.stringify(found.audit), /PRIVATE TITLE|MALFORMED PRIVATE BODY/);
+  const report = c.analyze([found.candidates[0].id], found.generation, true, {localOperator: true});
+  assert.deepEqual([report.parsed_files, report.skips.length, report.human_messages, report.eligible_messages, report.threads], [1, 0, 1, 1, 1]);
+  assert.deepEqual(report.formats, ['OpenCode SQLite']);
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE TITLE|MALFORMED PRIVATE BODY|session-a|session-b/);
+  assert.ok(c.audit.find(row => row.operation === 'read-selected')?.sha256);
+  assert.equal(createHash('sha256').update(fs.readFileSync(database)).digest('hex'), beforeDbHash);
+  assert.deepEqual(fs.readdirSync(root).sort(), beforeDbFiles);
+});
+
+test('conversation discovery checks every offered item by default without approving transcript reading', async () => {
+  class Element {
+    id = ''; type = ''; value = ''; checked = false; disabled = false; hidden = false; textContent = ''; className = ''; tabIndex = 0;
+    dataset: Record<string, string> = {}; children: Element[] = []; handlers = new Map<string, (event?: unknown) => unknown>();
+    addEventListener(type: string, callback: (event?: unknown) => unknown) { this.handlers.set(type, callback); }
+    append(...children: Element[]) { this.children.push(...children); }
+    replaceChildren(...children: Element[]) { this.children = children; }
+    querySelector() { return new Element(); }
+    scrollIntoView() {}
+    focus() {}
+  }
+  const elements = new Map<string, Element>(), created: Element[] = [];
+  const get = (id: string) => { if (!elements.has(id)) { const el = new Element(); el.id = id; elements.set(id, el); } return elements.get(id)!; };
+  const document = {
+    getElementById: get,
+    querySelector: () => ({content: 'test-token'}),
+    querySelectorAll: (selector: string) => [...elements.values(), ...created].filter(el => selector === '[data-root]:checked' ? Object.hasOwn(el.dataset, 'root') && el.checked
+      : selector === '[data-source]:checked' ? Object.hasOwn(el.dataset, 'source') && el.checked : false),
+    createElement: () => { const el = new Element(); created.push(el); return el; }, addEventListener: (type: string, callback: (event?: unknown) => unknown) => { get('document').addEventListener(type, callback); }
+  };
+  const plan = {locations: [{id: 'root-1', path: '/private/agent', label: 'Droid', depth: 2}], operations: [], context: 'this-machine', never: '', support: '', boundary: ''};
+  const discovery = {generation: 'g1', candidates: [{id: 'a', name: 'conversation a', root: 1, bytes: 1}, {id: 'b', name: 'conversation b', root: 1, bytes: 1}], coverage: [], audit: []};
+  const fetch = async (url: string) => ({ok: true, json: async () => url === '/api/plan' ? plan : discovery});
+  const app = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../assets/static/app.js'), 'utf8');
+  runInNewContext(app, {document, fetch});
+  await new Promise(resolve => setImmediate(resolve));
+  get('approve-discovery').checked = true;
+  const rootCheckbox = created.find(el => el.dataset.root === ''); assert.ok(rootCheckbox); rootCheckbox.checked = true;
+  await get('discover').handlers.get('click')!();
+  const selected = created.filter(el => Object.hasOwn(el.dataset, 'source'));
+  assert.equal(selected.length, 2); assert.ok(selected.every(el => el.checked));
+  assert.equal(get('approve-analysis').checked, false); assert.equal(get('analyze').disabled, true);
 });
